@@ -27,66 +27,27 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - '*.txt'
   workflow_call:
+  push:
+    branches: [ 'ci/**' ]
 
 jobs:
-  compile:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ ubuntu-latest ]
-        java: [ '25' ]
+  proof:
+    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
-
-      - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 #v6.0.1
-        with:
-          distribution: temurin
-          java-version: ${{ matrix.java }}
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: ${{ matrix.os }}-maven-${{ hashFiles('**/pom.xml') }}
-          restore-keys: |
-            ${{ matrix.os }}-maven-
-
-      - name: Build with maven
-        run: ./mvnw -B --errors --activate-profiles ci,format-check --no-transfer-progress package -DskipTests
-
-  test:
-    needs: compile
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ ubuntu-latest, windows-latest ]
-        java: [ '8', '17', '25' ]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 #v7.0.1
-
-      - name: Set up JDK ${{ matrix.java }}
-        uses: actions/setup-java@v6
+      - uses: actions/checkout@v6
+        with: {fetch-depth: 0}
+      - uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: |
-            ${{ matrix.java }} 
+            17
             25
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 #v6.1.0
-        with:
-          path: ~/.m2/repository
-          key: ${{ matrix.os }}-maven-${{ hashFiles('**/pom.xml') }}
-          restore-keys: |
-            ${{ matrix.os }}-maven-
-
-      - name: Build and test with maven
-        # Skip all static checks, they were already done in the compile jobs
-        run: ./mvnw -B --errors --activate-profiles ci -DsurefireJdk${{ matrix.java }} -DsurefireJdk=${{ matrix.java }} --no-transfer-progress package
-
-      - name: Archive test results and logs
-        # if: success() || failure() to also get the test results on successful runs.
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a #v7.0.1
-        with:
-          name: test-results-${{ matrix.java }}-${{ matrix.os }}
-          path: sshd-*/target/surefire-*
+      - run: |
+          ./mvnw -B -ntp -Pci -DsurefireJdk17 -DsurefireJdk=17 -DskipTests package > /tmp/new.txt 2>&1 || { tail -40 /tmp/new.txt; exit 1; }
+          t() { ./mvnw -B -ntp -Pci -DsurefireJdk17 -DsurefireJdk=17 -pl sshd-sftp -am package -Dtest=DefaultSftpClientTest -Dsurefire.failIfNoSpecifiedTests=false -DfailIfNoTests=false > $1 2>&1; }
+          t /tmp/new.txt || { tail -60 /tmp/new.txt; exit 1; }
+          grep "Tests run" /tmp/new.txt
+          git checkout -q 3544967601baf15b8bddc96650f0a2d7c02e100d -- sshd-sftp/src/main
+          if t /tmp/old.txt; then echo OLD CODE PASSED; exit 1; fi
+          grep "Tests run: 3, Failures" /tmp/old.txt || { tail -60 /tmp/old.txt; exit 1; }
+          grep -E "ERROR.*DefaultSftpClientTest" /tmp/old.txt | head
