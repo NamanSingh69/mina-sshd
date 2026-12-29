@@ -27,6 +27,8 @@ on:
       - '.github/ISSUE_TEMPLATE/**'
       - '*.txt'
   workflow_call:
+  push:
+    branches: [ 'ci/**' ]
 
 jobs:
   compile:
@@ -90,3 +92,15 @@ jobs:
         with:
           name: test-results-${{ matrix.java }}-${{ matrix.os }}
           path: sshd-*/target/surefire-*
+
+  proof:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with: {fetch-depth: 0}
+      - uses: actions/setup-java@v6
+        with: {distribution: temurin, java-version: '25'}
+      - run: |
+          git checkout -q 3544967601baf15b8bddc96650f0a2d7c02e100d -- sshd-sftp/src/main
+          if ./mvnw -B -ntp -Pci -pl sshd-sftp -am package -Dtest=DefaultSftpClientTest -Dsurefire.failIfNoSpecifiedTests=false > old.txt 2>&1; then echo OLD CODE PASSED; exit 1; fi
+          grep -E "Tests run|ERROR.*[tT]est|BUILD" old.txt | head -30
